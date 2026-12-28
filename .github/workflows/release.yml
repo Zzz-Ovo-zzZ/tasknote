@@ -1,0 +1,286 @@
+name: tasknote release
+
+on:
+  push:
+    tags:
+      - 'tasknote-v*'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tasknote-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_OPTIONS: --max-old-space-size=6144
+  PUBLIC_REPO: Zzz-Ovo-zzZ/tasknote-site
+  PUBLIC_WEB_URL: https://zzz-ovo-zzz.github.io/tasknote-site/
+  ANDROID_CERT_SHA256: fcf302d0726f337cab23cf94a95450bb45b7effec0eb4866b69afc4e5f82188d
+
+jobs:
+  build:
+    name: Test and build release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Validate version tag
+        run: |
+          set -euo pipefail
+          TAG_VERSION="${GITHUB_REF_NAME#tasknote-v}"
+          if [ "$GITHUB_REF_NAME" = "$TAG_VERSION" ]; then
+            echo "标签必须以 tasknote-v 开头"
+            exit 1
+          fi
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
+            echo "标签版本 $TAG_VERSION 与 package.json 版本 $PKG_VERSION 不一致"
+            exit 1
+          fi
+          echo "VERSION=$PKG_VERSION" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
+          node scripts/version.mjs check
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm run test
+
+      - name: Export web
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          EXPO_PUBLIC_WEB_BASE_PATH: /tasknote-site
+        run: |
+          set -euo pipefail
+          npx expo export --platform web
+          cp dist/index.html dist/404.html
+          touch dist/.nojekyll
+          find dist -type f -name '*.map' -delete
+          printf '{"version":"%s","tag":"%s","releaseUrl":"https://github.com/Zzz-Ovo-zzZ/tasknote-site/releases/tag/%s","publishedAt":"%s"}\n' \
+            "$VERSION" "$RELEASE_TAG" "$RELEASE_TAG" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist/version.json
+          find dist -maxdepth 2 -type f | sort | sed -n '1,80p'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tasknote-web
+          path: dist
+          include-hidden-files: true
+          if-no-files-found: error
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Install Android SDK 37
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort | tail -n 1)"
+          fi
+          echo "sdkmanager=$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006"
+
+      - name: Prepare signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_BASE64"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/tasknote-release.keystore"
+          chmod 600 "$RUNNER_TEMP/tasknote-release.keystore"
+
+      - name: Generate native Android project
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Build signed release APK
+        env:
+          TASKNOTE_KEYSTORE_FILE: ${{ runner.temp }}/tasknote-release.keystore
+          TASKNOTE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          TASKNOTE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          TASKNOTE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$TASKNOTE_KEYSTORE_FILE"
+          test -n "$TASKNOTE_KEYSTORE_PASSWORD"
+          test -n "$TASKNOTE_KEY_ALIAS"
+          test -n "$TASKNOTE_KEY_PASSWORD"
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Verify APK signature
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          "$APKSIGNER" verify --print-certs "$APK" | tee "$RUNNER_TEMP/apksigner.txt"
+          ACTUAL="$(grep -i 'SHA-256 digest' "$RUNNER_TEMP/apksigner.txt" | head -n 1 | sed -E 's/.*: //' | tr -d ':' | tr 'A-F' 'a-f')"
+          if [ "$ACTUAL" != "$ANDROID_CERT_SHA256" ]; then
+            echo "APK 签名证书不符合预期：$ACTUAL"
+            exit 1
+          fi
+          mkdir -p release
+          cp "$APK" "release/tasknote-android-${VERSION}.apk"
+          cp "$RUNNER_TEMP/apksigner.txt" release/apksigner.txt
+          sha256sum "release/tasknote-android-${VERSION}.apk" > release/SHA256SUMS
+          cat release/SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tasknote-release-apk
+          path: release
+          if-no-files-found: error
+
+  smoke:
+    name: Android emulator smoke
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: tasknote-release-apk
+          path: apk
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: bash .github/scripts/android-smoke.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tasknote-android-smoke
+          path: |
+            smoke-login.png
+            window.xml
+            logcat.txt
+          if-no-files-found: ignore
+
+  publish:
+    name: Publish web and APK
+    needs:
+      - build
+      - smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=tasknote-v$VERSION" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: tasknote-web
+          path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: tasknote-release-apk
+          path: release
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PUBLIC_REPO }}
+          token: ${{ secrets.DIST_REPO_TOKEN }}
+          path: public-site
+          ref: main
+          fetch-depth: 1
+
+      - name: Push web to public distribution repo
+        run: |
+          set -euo pipefail
+          find public-site -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -R dist/. public-site/
+          cd public-site
+          git config user.name 'tasknote-release'
+          git config user.email 'tasknote-release@users.noreply.github.com'
+          git add -A
+          if git diff --cached --quiet; then
+            echo "网页内容无变化"
+          else
+            git commit -m "发布 tasknote v${VERSION}"
+            git push origin HEAD:main
+          fi
+
+      - name: Publish APK release
+        env:
+          GH_TOKEN: ${{ secrets.DIST_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          APK="release/tasknote-android-${VERSION}.apk"
+          APK_SHA="$(grep "tasknote-android-${VERSION}.apk" release/SHA256SUMS | awk '{print $1}')"
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "## 本版本变更"
+            echo
+            awk -v ver="## v${VERSION}" 'BEGIN{p=0} $0==ver{p=1;next} p&&/^## v/{exit} p{print}' CHANGELOG.md
+            echo
+            echo "## 安装信息"
+            echo
+            echo "- 网页端：${PUBLIC_WEB_URL}"
+            echo "- Android 包名：\`com.zzz.tasknote\`"
+            echo "- Android 版本：\`${VERSION}\`"
+            echo "- APK：\`tasknote-android-${VERSION}.apk\`"
+            echo "- APK SHA-256：\`${APK_SHA}\`"
+            echo "- 签名证书 SHA-256：\`${ANDROID_CERT_SHA256}\`"
+            echo
+            echo "账号、登录密码和笔记内容不会进入任何 Git 仓库。"
+          } > "$NOTES"
+          if gh release view "$RELEASE_TAG" -R "$PUBLIC_REPO" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$APK#tasknote-android-${VERSION}.apk" -R "$PUBLIC_REPO" --clobber
+            gh release edit "$RELEASE_TAG" -R "$PUBLIC_REPO" --title "计划笔记 v${VERSION}" --notes-file "$NOTES"
+          else
+            gh release create "$RELEASE_TAG" "$APK#tasknote-android-${VERSION}.apk" \
+              -R "$PUBLIC_REPO" \
+              --target main \
+              --title "计划笔记 v${VERSION}" \
+              --notes-file "$NOTES"
+          fi
+          echo "发布完成：${PUBLIC_WEB_URL}"

@@ -1,0 +1,165 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { useDataStore } from '@/core/data/dataStore';
+import { todayKey } from '@/core/domain/time';
+import { MemoryLocalStore } from '@/core/storage/memoryStore';
+import { SyncEngine } from '@/core/sync/SyncEngine';
+import { useSyncStore } from '@/core/sync/syncStore';
+
+import { MockBackend } from './mockBackend';
+
+function taskData(title: string, plannedDate = todayKey()) {
+  return {
+    title,
+    plannedDate,
+    note: '',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+async function waitFor(
+  predicate: () => boolean | Promise<boolean>,
+  timeoutMs = 3000
+) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    if (await predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('waitFor 超时');
+}
+
+describe('SyncEngine', () => {
+  let local: MemoryLocalStore;
+  let backend: MockBackend;
+  let engine: SyncEngine;
+
+  beforeEach(async () => {
+    useDataStore.getState().clear();
+    useSyncStore.setState({
+      status: 'idle',
+      pendingCount: 0,
+      conflictsCount: 0,
+      lastSyncedAt: null,
+      error: null,
+    });
+    local = new MemoryLocalStore();
+    backend = new MockBackend();
+    engine = new SyncEngine({
+      local,
+      backend,
+      userId: 'test-user',
+      pollIntervalMs: 60_000,
+    });
+    await engine.start();
+  });
+
+  afterEach(async () => {
+    await engine.stop().catch(() => undefined);
+  });
+
+  it('把本地新建任务推送到服务端并清空待同步队列', async () => {
+    await engine.upsert('tasks', 'task-1', taskData('测试任务'));
+
+    await waitFor(async () => {
+      const outbox = await local.listOutbox();
+      const document = await local.get('tasks', 'task-1');
+      return outbox.length === 0 && document?.rev === 1;
+    });
+
+    expect(backend.documents.get('tasks\u0000task-1')?.data).toMatchObject({
+      title: '测试任务',
+    });
+    expect(useDataStore.getState().documents.tasks?.['task-1']?.rev).toBe(1);
+    expect(useSyncStore.getState().status).toBe('idle');
+  });
+
+  it('拉取并应用另一台设备的远端变更', async () => {
+    await engine.upsert('tasks', 'task-1', taskData('原始任务'));
+    await waitFor(async () => (await local.listOutbox()).length === 0);
+    await waitFor(async () => (await local.get('tasks', 'task-1'))?.rev === 1);
+
+    await backend.remoteUpsert('tasks', 'task-1', taskData('另一台设备修改'));
+    await engine.syncNow();
+
+    await waitFor(async () => {
+      const document = await local.get('tasks', 'task-1');
+      return document?.rev === 2 && (document.data as { title: string }).title === '另一台设备修改';
+    });
+  });
+
+  it('把版本冲突保存进冲突记录，不静默覆盖用户改动', async () => {
+    await engine.upsert('tasks', 'task-1', taskData('初始版本'));
+    await waitFor(async () => (await local.get('tasks', 'task-1'))?.rev === 1);
+    await waitFor(async () => (await local.listOutbox()).length === 0);
+
+    await backend.remoteUpsert('tasks', 'task-1', taskData('服务器版本'));
+    await engine.upsert('tasks', 'task-1', taskData('本地版本'));
+
+    await waitFor(async () => (await local.listConflicts()).length === 1);
+
+    const conflicts = await local.listConflicts();
+    expect((conflicts[0].localData as { title: string }).title).toBe('本地版本');
+    expect(conflicts[0].serverDoc?.rev).toBe(2);
+
+    const document = await local.get('tasks', 'task-1');
+    expect(document?.rev).toBe(2);
+    expect((document?.data as { title: string }).title).toBe('服务器版本');
+    expect(useSyncStore.getState().conflictsCount).toBe(1);
+  });
+
+  it('连续快速编辑同一文档时正确推进 base_rev', async () => {
+    await engine.upsert('tasks', 'task-1', taskData('第一版'));
+    await engine.upsert('tasks', 'task-1', taskData('第二版'));
+    await engine.upsert('tasks', 'task-1', taskData('第三版'));
+
+    await waitFor(async () => {
+      const outbox = await local.listOutbox();
+      const document = await local.get('tasks', 'task-1');
+      return outbox.length === 0 && document?.rev === 3;
+    });
+
+    const remote = backend.documents.get('tasks\u0000task-1');
+    expect(remote?.rev).toBe(3);
+    expect(remote?.data).toMatchObject({ title: '第三版' });
+  });
+
+  it('离线队列中的开始/结束计时可以完成同步', async () => {
+    await engine.upsert('tasks', 'task-1', taskData('计时任务'));
+    await waitFor(async () => {
+      const outbox = await local.listOutbox();
+      const document = await local.get('tasks', 'task-1');
+      return outbox.length === 0 && document?.rev === 1;
+    });
+
+    await engine.startTimer('task-1');
+    await waitFor(async () => {
+      const active = await local.get('timer_active', 'current');
+      return active?.rev === 1 && (await local.listOutbox()).length === 0;
+    });
+
+    await engine.stopTimer();
+    await waitFor(async () => {
+      const active = await local.get('timer_active', 'current');
+      const sessions = await local.getAll('timer_sessions', true);
+      const outbox = await local.listOutbox();
+      return (
+        outbox.length === 0 &&
+        Boolean(active?.deletedAt) &&
+        sessions.length === 1 &&
+        sessions[0].rev === 1
+      );
+    });
+
+    expect(backend.documents.get('timer_active\u0000current')?.deletedAt).toBeTruthy();
+    const remoteSessions = [...backend.documents.values()].filter(
+      (document) => document.collection === 'timer_sessions'
+    );
+    expect(remoteSessions).toHaveLength(1);
+    expect(remoteSessions[0].data).toMatchObject({
+      taskId: 'task-1',
+      durationSeconds: expect.any(Number),
+    });
+  });
+});

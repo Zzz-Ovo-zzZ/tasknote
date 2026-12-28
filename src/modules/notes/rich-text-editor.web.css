@@ -1,0 +1,78 @@
+.tasknote-editor .ProseMirror {
+  outline: none;
+  min-height: 220px;
+  color: inherit;
+  line-height: 1.7;
+  font-size: 16px;
+  word-break: break-word;
+}
+
+.tasknote-editor .ProseMirror p {
+  margin: 0.25em 0;
+}
+
+.tasknote-editor .ProseMirror h1 {
+  font-size: 26px;
+  line-height: 1.3;
+  font-weight: 700;
+  margin: 0.7em 0 0.35em;
+}
+
+.tasknote-editor .ProseMirror h2 {
+  font-size: 21px;
+  line-height: 1.35;
+  font-weight: 700;
+  margin: 0.7em 0 0.35em;
+}
+
+.tasknote-editor .ProseMirror ul,
+.tasknote-editor .ProseMirror ol {
+  padding-left: 1.4em;
+  margin: 0.35em 0;
+}
+
+.tasknote-editor .ProseMirror blockquote {
+  border-left: 3px solid #f07c3c;
+  margin: 0.5em 0;
+  padding-left: 0.8em;
+  opacity: 0.85;
+}
+
+.tasknote-editor .ProseMirror img {
+  max-width: 100%;
+  border-radius: 10px;
+  margin: 0.4em 0;
+}
+
+.tasknote-editor .ProseMirror ul[data-type='taskList'] {
+  list-style: none;
+  padding-left: 0;
+}
+
+.tasknote-editor .ProseMirror ul[data-type='taskList'] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5em;
+}
+
+.tasknote-editor .ProseMirror ul[data-type='taskList'] li > label {
+  flex: 0 0 auto;
+  margin-top: 0.25em;
+  user-select: none;
+}
+
+.tasknote-editor .ProseMirror ul[data-type='taskList'] li > div {
+  flex: 1;
+}
+
+.tasknote-editor .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: #9a9fa8;
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+
+.tasknote-editor .ProseMirror:focus {
+  outline: none;
+}
