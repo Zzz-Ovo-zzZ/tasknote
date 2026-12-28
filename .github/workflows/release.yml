@@ -260,7 +260,7 @@ jobs:
           {
             echo "## 本版本变更"
             echo
-            awk -v ver="## v${VERSION}" 'BEGIN{p=0} $0==ver{p=1;next} p&&/^## v/{exit} p{print}' CHANGELOG.md
+            awk -v ver="## v${VERSION}" 'BEGIN{p=0} index($0, ver)==1{p=1;next} p&&/^## v/{exit} p{print}' CHANGELOG.md
             echo
             echo "## 安装信息"
             echo
