@@ -4,12 +4,15 @@ import { StatusBar } from 'expo-status-bar';
 
 import { SessionProvider, useSession } from '@/core/auth/SessionProvider';
 import { SplashScreenController } from '@/core/auth/SplashScreenController';
+import { useWebEscapeGuard } from '@/core/keyboard/useWebEscapeGuard';
 import { AppThemeProvider, useAppTheme } from '@/core/theme/ThemeProvider';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 
 void SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
+  useWebEscapeGuard();
+
   return (
     <SessionProvider>
       <AppThemeProvider>
