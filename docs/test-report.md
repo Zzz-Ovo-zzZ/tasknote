@@ -7,7 +7,7 @@
 - 客户端：Expo SDK 58.1.5，Web 由 Playwright + Chrome 无头模式驱动。
 - 后端：Supabase 云项目（Singapore），迁移 `20261228000000_init.sql` 已在真实项目执行成功。
 - 账号：邮箱密码账号；公开注册已关闭（`disable_signup=true`）。
-- 数据库测试数据已清空；图片测试对象已通过 Storage API 删除。
+- 自动化/测试数据已清空；图片测试对象已通过 Storage API 删除；用户实际数据只保存在 Supabase 与设备本地。
 
 ## 已通过的自动化测试
 
