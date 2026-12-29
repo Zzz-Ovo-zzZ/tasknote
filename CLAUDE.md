@@ -27,3 +27,10 @@
 - 改代码后至少运行 `npm run typecheck`、`npm run lint`、`npm run test`。
 - 平台差异用平台文件（如 `*.web.ts`）或共享接口处理，保持 Android 与网页数据格式一致。
 - 不在客户端代码里写死机器路径、账号密码或管理员密钥。
+
+## 当前工作
+
+- 当前线上版本：`1.1.1`。
+- 下一批优化方案已对齐但尚未实现，见 [docs/optimization-plan.md](docs/optimization-plan.md)。
+- 另一台电脑的同步方式见 [docs/multi-computer.md](docs/multi-computer.md)。
+- 开始修改前先拉取最新 `main`；除用户明确要求外，不升级版本、不打标签、不发布。
