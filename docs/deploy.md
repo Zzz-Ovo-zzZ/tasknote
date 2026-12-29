@@ -4,7 +4,7 @@
 
 - 网页端：<https://zzz-ovo-zzz.github.io/tasknote-site/>（GitHub Pages，标签发布时自动部署）
 - 公开分发仓库：<https://github.com/Zzz-Ovo-zzZ/tasknote-site>
-- 私有源码仓库：<https://github.com/Zzz-Ovo-zzZ/tasknote>
+- 公开源码仓库：<https://github.com/Zzz-Ovo-zzZ/tasknote>
 
 公开分发仓库只放构建后的网页与 APK Release，不放源码、源代码映射或密钥。正式版本发布流程见 [release.md](release.md)，隐私边界见 [privacy.md](privacy.md)。
 
@@ -36,4 +36,4 @@ npx expo export --platform web
 ## Supabase 环境变量
 
 - 只需要 Publishable key；不要把 secret key 或数据库密码放进客户端。
-- `.env.local` 不提交；GitHub Actions Secrets 在私有源码仓库配置 Supabase URL 与 Publishable key。
+- `.env.local` 不提交；GitHub Actions Secrets 在源码仓库配置 Supabase URL 与 Publishable key。源码公开不影响 Secrets 的私密性。

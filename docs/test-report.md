@@ -46,7 +46,7 @@
 
 ## v1.1.0 迁移与发布
 
-- 私有源码仓库：<https://github.com/Zzz-Ovo-zzZ/tasknote>
+- 公开源码仓库：<https://github.com/Zzz-Ovo-zzZ/tasknote>
 - 公开分发仓库：<https://github.com/Zzz-Ovo-zzZ/tasknote-site>
 - 公开网页：<https://zzz-ovo-zzz.github.io/tasknote-site/>
 - 版本：`1.1.0`，Android `versionCode`：`10100`。
@@ -60,7 +60,7 @@
 - 发布流水线通过：`v1.1.0` 标签触发；正式签名 APK 的证书 SHA-256 与预期一致；Android 模拟器成功安装并启动正式签名 APK，登录页可见。
 - 公开网页验证通过：未登录访问自动跳转登录页；真实账号登录成功并到达“已同步”；设置页显示版本 `1.1.0`。
 - 公开 APK：`tasknote-android-1.1.0.apk`，大小 112,621,429 字节，SHA-256 `ee7eccb643f6ef438877c7bd873e093055044c58e2768c2f00b9b25d266fc9a2`。
-- 发布说明和版本清单已写入公开分发仓库；源码与密钥仍在私有侧。
+- 发布说明和版本清单已写入公开分发仓库；源码公开，签名密钥等机密仍只保存在 GitHub Actions Secrets 和本机备份中。
 
 ## v1.1.1 Esc 输入保护
 

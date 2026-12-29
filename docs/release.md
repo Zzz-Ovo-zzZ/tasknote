@@ -36,7 +36,7 @@ npm run version:set -- 1.2.0
    - 在公开分发仓库创建同名标签和 Release，上传带版本号的 APK；
    - 计算 APK 的 SHA-256 和签名证书信息并写入发布日志。
 
-## 需要配置的 Secrets（仅在私有源码仓库）
+## 需要配置的 Secrets（仅源码仓库 Actions Secrets）
 
 - `EXPO_PUBLIC_SUPABASE_URL`
 - `EXPO_PUBLIC_SUPABASE_ANON_KEY`（Publishable key，非 secret key）

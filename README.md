@@ -4,10 +4,11 @@ Android + 网页双端的个人效率 App：任务计时计划、标签化富文
 
 ## 仓库边界
 
-- 私有源码仓库：<https://github.com/Zzz-Ovo-zzZ/tasknote>，保存代码、测试、工作流和版本标签。
+- 公开源码仓库：<https://github.com/Zzz-Ovo-zzZ/tasknote>，保存代码、测试、工作流和版本标签。
 - 公开分发仓库：<https://github.com/Zzz-Ovo-zzZ/tasknote-site>，只保存构建后的网页和 APK 版本。
 - 账号密码在 Supabase Auth 中，笔记和图片在 Supabase 与设备本地，均不进入 Git。
 - 发布密钥（keystore）、构建凭据、`.env.local` 只存在本机安全位置和 GitHub Actions Secrets 中。
+- 跨电脑协作与同步方式见 [docs/multi-computer.md](docs/multi-computer.md)，当前优化计划见 [docs/optimization-plan.md](docs/optimization-plan.md)。
 
 ## 在线访问
 
@@ -32,7 +33,7 @@ Android + 网页双端的个人效率 App：任务计时计划、标签化富文
 
 - 版本号遵循 `主版本.次版本.补丁版本`，例如 `1.1.1`。
 - `package.json` 是版本号的唯一来源；`app.json` 和 Android `versionCode` 由脚本同步维护。
-- 版本发布流程见 [docs/release.md](docs/release.md)。
+- 版本发布流程见 [docs/release.md](docs/release.md)。只有用户明确要求发版本时才更新版本号和打标签。
 - 日常修改：`npm run version:set -- 1.1.1` → 更新 `CHANGELOG.md` → 提交 → 打标签 `tasknote-v1.1.1` → 推送标签。
 - 标签推送会触发 GitHub Actions，自动构建网页、正式签名 APK，并发布到公开分发仓库。
 - Android 正式版使用固定 release keystore 签名；从 `1.1.0` 起可以覆盖升级。旧的 debug 签名版本需要一次性卸载重装。
