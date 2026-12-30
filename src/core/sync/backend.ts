@@ -48,13 +48,18 @@ export type SyncPushResponse = {
 
 export type TimerRpcResult = SyncPushResult;
 
+export type SyncRealtimeStatus = 'connected' | 'connecting' | 'disconnected' | 'error';
+
 export type SyncBackend = {
   pull(since: number): Promise<SyncPullResult>;
   snapshot(): Promise<SyncSnapshotResult>;
   push(mutations: OutboxMutation[]): Promise<SyncPushResponse>;
   timerStart(mutation: OutboxMutation): Promise<TimerRpcResult>;
   timerStop(mutation: OutboxMutation): Promise<TimerRpcResult>;
-  subscribe(onChange: () => void): () => void;
+  subscribe(
+    onChange: () => void,
+    onStatus?: (status: SyncRealtimeStatus) => void
+  ): () => void;
 };
 
 export type SyncMutationInput = Pick<

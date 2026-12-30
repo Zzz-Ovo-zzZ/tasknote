@@ -69,6 +69,13 @@ export class MemoryLocalStore implements LocalStore {
     });
   }
 
+  async replaceOutbox(mutation: OutboxMutation) {
+    this.outbox.set(mutation.mutationId, {
+      ...mutation,
+      data: structuredClone(mutation.data),
+    });
+  }
+
   async listOutbox() {
     return [...this.outbox.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }

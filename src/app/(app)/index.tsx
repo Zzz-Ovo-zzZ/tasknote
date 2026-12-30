@@ -9,22 +9,26 @@ import { IconButton } from '@/components/ui/IconButton';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Screen } from '@/components/ui/Screen';
 import { SyncStatusBadge } from '@/components/ui/SyncStatusBadge';
-import type { Task } from '@/core/domain/models';
+import { COLLECTIONS, type Task } from '@/core/domain/models';
 import {
   addDays,
   formatDateLabel,
   formatDurationSummary,
   formatTimerRange,
+  nowIso,
   todayKey,
 } from '@/core/domain/time';
+import { useSyncEngine } from '@/core/sync/SyncProvider';
 import { useAppTheme } from '@/core/theme/ThemeProvider';
 import { spacing } from '@/core/theme/tokens';
 import { ActiveTimerCard } from '@/modules/tasks/ActiveTimerCard';
-import { TaskCard } from '@/modules/tasks/TaskCard';
 import { TaskFormModal } from '@/modules/tasks/TaskFormModal';
+import { TaskList } from '@/modules/tasks/TaskList';
+import { orderTasksForDate } from '@/modules/tasks/taskRules';
 import {
   useActiveTimer,
   useSessionsForDate,
+  useTaskCompletionsForDate,
   useTaskMap,
   useTasksForDate,
 } from '@/modules/tasks/useTasks';
@@ -40,7 +44,13 @@ export default function PlansScreen() {
   const tasks = useTasksForDate(selectedDate);
   const sessions = useSessionsForDate(selectedDate);
   const taskMap = useTaskMap();
+  const completionMap = useTaskCompletionsForDate(selectedDate);
   const activeTimer = useActiveTimer();
+  const engine = useSyncEngine();
+  const { incomplete: incompleteTasks, completed: completedTasks } = orderTasksForDate(
+    tasks,
+    completionMap
+  );
   const totalSeconds = sessions.reduce(
     (total, session) => total + session.durationSeconds,
     0
@@ -54,6 +64,20 @@ export default function PlansScreen() {
   const openEdit = (task: Task) => {
     setEditingTask(task);
     setEditorOpen(true);
+  };
+
+  const handleReorder = async (orderedIds: string[]) => {
+    if (!engine) return;
+    for (let index = 0; index < orderedIds.length; index += 1) {
+      const task = taskMap.get(orderedIds[index]);
+      if (!task) continue;
+      const { id, ...data } = task;
+      await engine.upsert(COLLECTIONS.tasks, id, {
+        ...data,
+        sortOrder: index,
+        updatedAt: nowIso(),
+      });
+    }
   };
 
   return (
@@ -132,17 +156,17 @@ export default function PlansScreen() {
           />
         </Card>
       ) : (
-        <View style={styles.taskList}>
-          {tasks.map((task) => (
-            <TaskCard
-              key={task.id}
-              task={task}
-              sessions={sessions}
-              activeTimer={activeTimer}
-              onEdit={() => openEdit(task)}
-            />
-          ))}
-        </View>
+        <TaskList
+          incompleteTasks={incompleteTasks}
+          completedTasks={completedTasks}
+          sessions={sessions}
+          activeTimer={activeTimer}
+          completionMap={completionMap}
+          selectedDate={selectedDate}
+          today={today}
+          onEdit={openEdit}
+          onReorder={handleReorder}
+        />
       )}
 
       <View style={styles.sectionHeader}>
@@ -236,9 +260,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginTop: spacing.sm,
-  },
-  taskList: {
-    gap: spacing.md,
   },
   sessionRow: {
     flexDirection: 'row',

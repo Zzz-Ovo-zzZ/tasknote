@@ -10,6 +10,7 @@ export const tasksModule: AppModule = {
     COLLECTIONS.tasks,
     COLLECTIONS.timerSessions,
     COLLECTIONS.timerActive,
+    COLLECTIONS.taskCompletions,
   ],
   tab: {
     screenName: 'index',

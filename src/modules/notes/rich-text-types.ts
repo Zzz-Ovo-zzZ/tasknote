@@ -6,5 +6,6 @@ export type RichTextEditorHandle = {
 export type RichTextEditorProps = {
   initialContent: string;
   onChange: (html: string) => void;
+  onBlur?: () => void;
   editable?: boolean;
 };

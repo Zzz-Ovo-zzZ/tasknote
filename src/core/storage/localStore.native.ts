@@ -244,6 +244,28 @@ export class NativeLocalStore implements LocalStore {
     );
   }
 
+  async replaceOutbox(mutation: OutboxMutation) {
+    const db = await this.getDb();
+    await db.runAsync(
+      `INSERT INTO outbox (mutation_id, collection, doc_id, op, base_rev, data, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(mutation_id) DO UPDATE SET
+         collection = excluded.collection,
+         doc_id = excluded.doc_id,
+         op = excluded.op,
+         base_rev = excluded.base_rev,
+         data = excluded.data,
+         created_at = excluded.created_at`,
+      mutation.mutationId,
+      mutation.collection,
+      mutation.docId,
+      mutation.op,
+      mutation.baseRev,
+      JSON.stringify(mutation.data ?? {}),
+      mutation.createdAt
+    );
+  }
+
   async listOutbox() {
     const db = await this.getDb();
     const rows = await db.getAllAsync<OutboxRow>(

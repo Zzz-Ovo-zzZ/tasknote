@@ -71,8 +71,6 @@ jobs:
           cp dist/index.html dist/404.html
           touch dist/.nojekyll
           find dist -type f -name '*.map' -delete
-          printf '{"version":"%s","tag":"%s","releaseUrl":"https://github.com/Zzz-Ovo-zzZ/tasknote-site/releases/tag/%s","publishedAt":"%s"}\n' \
-            "$VERSION" "$RELEASE_TAG" "$RELEASE_TAG" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist/version.json
           find dist -maxdepth 2 -type f | sort | sed -n '1,80p'
 
       - uses: actions/upload-artifact@v4
@@ -224,6 +222,17 @@ jobs:
         with:
           name: tasknote-release-apk
           path: release
+
+      - name: Write public version manifest
+        run: |
+          set -euo pipefail
+          APK="tasknote-android-${VERSION}.apk"
+          APK_SHA="$(grep "tasknote-android-${VERSION}.apk" release/SHA256SUMS | awk '{print $1}')"
+          APK_URL="https://github.com/${PUBLIC_REPO}/releases/download/${RELEASE_TAG}/${APK}"
+          PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          printf '{"version":"%s","tag":"%s","releaseUrl":"https://github.com/%s/releases/tag/%s","publishedAt":"%s","apkFileName":"%s","apkUrl":"%s","apkSha256":"%s"}\n' \
+            "$VERSION" "$RELEASE_TAG" "$PUBLIC_REPO" "$RELEASE_TAG" "$PUBLISHED_AT" "$APK" "$APK_URL" "$APK_SHA" > dist/version.json
+          cat dist/version.json
 
       - uses: actions/checkout@v4
         with:

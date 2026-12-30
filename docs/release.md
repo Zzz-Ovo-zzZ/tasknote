@@ -35,6 +35,7 @@ npm run version:set -- 1.2.0
    - 用正式 keystore 构建 Android release APK，并校验签名；
    - 在公开分发仓库创建同名标签和 Release，上传带版本号的 APK；
    - 计算 APK 的 SHA-256 和签名证书信息并写入发布日志。
+   - 把包含 `apkUrl` 和 `apkSha256` 的 `version.json` 写入公开网页，供应用内检查更新使用。
 
 ## 需要配置的 Secrets（仅源码仓库 Actions Secrets）
 
@@ -52,4 +53,6 @@ npm run version:set -- 1.2.0
 
 - 网页：`https://zzz-ovo-zzz.github.io/tasknote-site/`
 - APK：公开分发仓库的 GitHub Releases，文件名为 `tasknote-android-<版本>.apk`。
+- 版本清单：`https://zzz-ovo-zzz.github.io/tasknote-site/version.json`，包含版本号、发布页、APK 下载地址和 APK SHA-256。
+- Android 应用在“我的 → 关于”中检查更新，下载并校验 APK 后交给系统安装器；不会静默安装或绕过系统确认。
 - 只有标签触发的正式发布才写入公开分发仓库；普通分支提交不发布。

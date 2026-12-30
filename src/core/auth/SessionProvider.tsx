@@ -8,7 +8,13 @@ import {
   type PropsWithChildren,
 } from 'react';
 
-import { isSupabaseConfigured, supabase } from '@/core/supabase';
+import {
+  createTemporaryAuthClient,
+  isSupabaseConfigured,
+  supabase,
+} from '@/core/supabase';
+
+import { mapPasswordChangeError } from './password';
 
 type SignInResult = { error?: string };
 
@@ -19,6 +25,10 @@ type SessionContextValue = {
   isConfigured: boolean;
   signIn: (email: string, password: string) => Promise<SignInResult>;
   signOut: () => Promise<void>;
+  changePassword: (
+    currentPassword: string,
+    newPassword: string
+  ) => Promise<SignInResult>;
 };
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -93,6 +103,48 @@ export function SessionProvider({ children }: PropsWithChildren) {
     []
   );
 
+  const changePassword = useMemo(
+    () =>
+      async (currentPassword: string, newPassword: string): Promise<SignInResult> => {
+        if (!supabase) {
+          return { error: '尚未配置 Supabase，请先按页面提示填写 .env.local。' };
+        }
+        const email = session?.user?.email;
+        if (!email) {
+          return { error: '当前登录状态已失效，请重新登录。' };
+        }
+        const verifyClient = createTemporaryAuthClient();
+        if (!verifyClient) {
+          return { error: '尚未配置 Supabase，请先按页面提示填写 .env.local。' };
+        }
+        try {
+          const { error: verifyError } = await verifyClient.auth.signInWithPassword({
+            email,
+            password: currentPassword,
+          });
+          if (verifyError) {
+            return { error: mapPasswordChangeError(verifyError.message) };
+          }
+          const { error: updateError } = await supabase.auth.updateUser({
+            password: newPassword,
+          });
+          if (updateError) {
+            return { error: mapPasswordChangeError(updateError.message) };
+          }
+          return {};
+        } catch (cause) {
+          return {
+            error: mapPasswordChangeError(
+              cause instanceof Error ? cause.message : '未知错误'
+            ),
+          };
+        } finally {
+          await verifyClient.auth.signOut({ scope: 'local' }).catch(() => undefined);
+        }
+      },
+    [session?.user?.email]
+  );
+
   const value = useMemo<SessionContextValue>(
     () => ({
       session,
@@ -101,8 +153,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
       isConfigured: isSupabaseConfigured,
       signIn,
       signOut,
+      changePassword,
     }),
-    [session, isLoading, signIn, signOut]
+    [session, isLoading, signIn, signOut, changePassword]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

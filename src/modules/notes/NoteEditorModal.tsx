@@ -1,5 +1,6 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AppState,
   Modal,
   Pressable,
   ScrollView,
@@ -127,8 +128,24 @@ export function NoteEditorModal({ visible, note, onClose }: NoteEditorModalProps
     saveTimer.current = setTimeout(() => {
       saveTimer.current = null;
       void persist();
-    }, 800);
+    }, 250);
   }, [persist]);
+
+  const flushSave = useCallback(async () => {
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    await persist();
+  }, [persist]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') void flushSave();
+    });
+    return () => subscription.remove();
+  }, [visible, flushSave]);
 
   const handleContentChange = useCallback(
     (html: string) => {
@@ -214,11 +231,7 @@ export function NoteEditorModal({ visible, note, onClose }: NoteEditorModalProps
   };
 
   const handleClose = async () => {
-    if (saveTimer.current) {
-      clearTimeout(saveTimer.current);
-      saveTimer.current = null;
-    }
-    await persist();
+    await flushSave();
     onClose();
   };
 
@@ -384,6 +397,7 @@ export function NoteEditorModal({ visible, note, onClose }: NoteEditorModalProps
             onChangeText={handleTitleChange}
             placeholder="标题"
             style={styles.titleInput}
+            onBlur={() => void flushSave()}
           />
 
           <View style={styles.editorArea}>
@@ -391,6 +405,7 @@ export function NoteEditorModal({ visible, note, onClose }: NoteEditorModalProps
               ref={editorRef}
               initialContent={initialContent}
               onChange={handleContentChange}
+              onBlur={() => void flushSave()}
               editable
             />
           </View>

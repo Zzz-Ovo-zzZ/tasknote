@@ -110,6 +110,11 @@ export class WebLocalStore implements LocalStore {
     await db.put('outbox', mutation);
   }
 
+  async replaceOutbox(mutation: OutboxMutation) {
+    const db = await this.getDb();
+    await db.put('outbox', mutation);
+  }
+
   async listOutbox() {
     const db = await this.getDb();
     const mutations = await db.getAll('outbox');

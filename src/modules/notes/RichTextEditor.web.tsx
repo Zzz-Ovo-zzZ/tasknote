@@ -43,7 +43,7 @@ function ToolbarButton({
 }
 
 export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
-  function RichTextEditor({ initialContent, onChange, editable = true }, ref) {
+  function RichTextEditor({ initialContent, onChange, onBlur, editable = true }, ref) {
     const { colors } = useAppTheme();
     const editor = useEditor({
       content: initialContent,
@@ -62,6 +62,9 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
       ],
       onUpdate: ({ editor: currentEditor }) => {
         onChange(currentEditor.getHTML());
+      },
+      onBlur: () => {
+        onBlur?.();
       },
     });
 

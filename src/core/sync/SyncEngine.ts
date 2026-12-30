@@ -4,8 +4,9 @@ import {
   ACTIVE_TIMER_DOC_ID,
   activeTimerFromDocument,
   COLLECTIONS,
+  taskCompletionDocId,
 } from '@/core/domain/models';
-import { nowIso, secondsBetween } from '@/core/domain/time';
+import { dateKeyInTimeZone, nowIso, secondsBetween } from '@/core/domain/time';
 import type { LocalDocument, LocalStore, OutboxMutation } from '@/core/storage/types';
 
 import {
@@ -14,11 +15,13 @@ import {
   type RemoteDocument,
   type SyncBackend,
   type SyncPushResult,
+  type SyncRealtimeStatus,
 } from './backend';
-import { useSyncStore, type SyncStatus } from './syncStore';
+import { useSyncStore, type SyncDiagnostics, type SyncStatus } from './syncStore';
 
 const META_CURSOR = 'syncCursor';
 const META_OWNER = 'ownerId';
+const NORMAL_BATCH_SIZE = 20;
 
 function documentKey(collection: string, docId: string) {
   return `${collection}\u0000${docId}`;
@@ -39,29 +42,36 @@ export class SyncEngine {
   private readonly backend: SyncBackend;
   private readonly userId: string;
   private readonly pollIntervalMs: number;
+  private readonly fallbackPollIntervalMs: number;
 
   private started = false;
   private syncing = false;
   private syncRequested = false;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private unsubscribeRealtime: (() => void) | null = null;
+  private realtimeStatus: SyncRealtimeStatus = 'connecting';
+  private readonly inFlightMutationIds = new Set<string>();
 
   constructor(options: {
     local: LocalStore;
     backend: SyncBackend;
     userId: string;
     pollIntervalMs?: number;
+    fallbackPollIntervalMs?: number;
   }) {
     this.local = options.local;
     this.backend = options.backend;
     this.userId = options.userId;
     this.pollIntervalMs = options.pollIntervalMs ?? 15_000;
+    this.fallbackPollIntervalMs = options.fallbackPollIntervalMs ?? 5_000;
   }
 
   private setStatus(patch: {
     status?: SyncStatus;
     error?: string | null;
     lastSyncedAt?: string | null;
+    realtimeStatus?: SyncRealtimeStatus;
+    diagnostics?: SyncDiagnostics | null;
   }) {
     useSyncStore.getState().patch(patch);
   }
@@ -89,6 +99,39 @@ export class SyncEngine {
     return remoteDocumentToLocal(remote, fallbackUpdatedAt ?? nowIso());
   }
 
+  private schedulePoll() {
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    if (!this.started) return;
+    const interval =
+      this.realtimeStatus === 'connected'
+        ? this.pollIntervalMs
+        : this.fallbackPollIntervalMs;
+    this.pollTimer = setInterval(() => {
+      if (this.started) void this.syncNow();
+    }, interval);
+  }
+
+  private handleRealtimeStatus(status: SyncRealtimeStatus) {
+    const previous = this.realtimeStatus;
+    this.realtimeStatus = status;
+    this.setStatus({ realtimeStatus: status });
+    if (!this.started) return;
+    if ((previous === 'connected') !== (status === 'connected')) {
+      this.schedulePoll();
+      console.log(
+        `[tasknote sync] realtime ${status}，兜底轮询调整为 ${
+          status === 'connected' ? this.pollIntervalMs : this.fallbackPollIntervalMs
+        }ms`
+      );
+    }
+    if (status === 'connected' && previous !== 'connected') {
+      this.requestSync();
+    }
+  }
+
   async start() {
     if (this.started) return;
     this.started = true;
@@ -106,13 +149,16 @@ export class SyncEngine {
     useDataStore.getState().setDocuments(localDocuments);
     await this.refreshCounters();
 
-    this.unsubscribeRealtime = this.backend.subscribe(() => {
-      this.requestSync();
-    });
+    this.realtimeStatus = 'connecting';
+    this.setStatus({ realtimeStatus: 'connecting' });
+    this.unsubscribeRealtime = this.backend.subscribe(
+      () => {
+        this.requestSync();
+      },
+      (status) => this.handleRealtimeStatus(status)
+    );
 
-    this.pollTimer = setInterval(() => {
-      void this.syncNow();
-    }, this.pollIntervalMs);
+    this.schedulePoll();
 
     await this.syncNow();
   }
@@ -123,6 +169,7 @@ export class SyncEngine {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    this.inFlightMutationIds.clear();
     if (this.unsubscribeRealtime) {
       this.unsubscribeRealtime();
       this.unsubscribeRealtime = null;
@@ -148,24 +195,62 @@ export class SyncEngine {
 
     this.syncing = true;
     this.setStatus({ status: 'syncing', error: null });
+    const startedAtMs = Date.now();
+    const startedAt = nowIso();
+    let pullMs = 0;
+    let pushMs = 0;
+    let pullCount = 0;
+    let pushCount = 0;
+    let batchCount = 0;
 
     try {
-      await this.pullRemote();
-      await this.pushOutbox();
-      await this.pullRemote();
+      let phaseStarted = Date.now();
+      pullCount += await this.pullRemote();
+      pullMs += Date.now() - phaseStarted;
+      phaseStarted = Date.now();
+      const pushStats = await this.pushOutbox();
+      pushCount += pushStats.count;
+      batchCount += pushStats.batchCount;
+      pushMs += Date.now() - phaseStarted;
+      phaseStarted = Date.now();
+      pullCount += await this.pullRemote();
+      pullMs += Date.now() - phaseStarted;
       await this.refreshCounters();
+      const diagnostics: SyncDiagnostics = {
+        durationMs: Date.now() - startedAtMs,
+        pullMs,
+        pushMs,
+        pullCount,
+        pushCount,
+        batchCount,
+        startedAt,
+      };
       this.setStatus({
         status: 'idle',
         error: null,
         lastSyncedAt: nowIso(),
+        diagnostics,
       });
+      console.log(
+        `[tasknote sync] 完成 ${diagnostics.durationMs}ms：拉取${pullCount}条/${pullMs}ms，推送${pushCount}条/${pushMs}ms，批次${batchCount}`
+      );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await this.refreshCounters().catch(() => undefined);
       this.setStatus({
         status: isNetworkError(message) ? 'offline' : 'error',
         error: message,
+        diagnostics: {
+          durationMs: Date.now() - startedAtMs,
+          pullMs,
+          pushMs,
+          pullCount,
+          pushCount,
+          batchCount,
+          startedAt,
+        },
       });
+      console.log(`[tasknote sync] 失败 ${Date.now() - startedAtMs}ms：${message}`);
     } finally {
       this.syncing = false;
       if (this.syncRequested) {
@@ -175,26 +260,25 @@ export class SyncEngine {
     }
   }
 
-  private async pullRemote() {
+  private async pullRemote(): Promise<number> {
     const cursorRaw = await this.local.getMeta(META_CURSOR);
     const cursor = cursorRaw === null ? null : Number(cursorRaw);
 
     if (cursor === null || !Number.isFinite(cursor)) {
-      await this.applySnapshot();
-      return;
+      return this.applySnapshot();
     }
 
     const result = await this.backend.pull(cursor);
     if (result.requiresSnapshot) {
-      await this.applySnapshot();
-      return;
+      return this.applySnapshot();
     }
 
-    await this.applyChanges(result.changes);
+    const applied = await this.applyChanges(result.changes);
     await this.local.setMeta(META_CURSOR, String(Math.max(cursor, result.cursor)));
+    return applied;
   }
 
-  private async applySnapshot() {
+  private async applySnapshot(): Promise<number> {
     const snapshot = await this.backend.snapshot();
     const pending = await this.local.listOutbox();
     const pendingKeys = new Set(
@@ -229,10 +313,11 @@ export class SyncEngine {
     }
 
     await this.local.setMeta(META_CURSOR, String(snapshot.cursor));
+    return updates.length;
   }
 
-  private async applyChanges(changes: RemoteChange[]) {
-    if (changes.length === 0) return;
+  private async applyChanges(changes: RemoteChange[]): Promise<number> {
+    if (changes.length === 0) return 0;
     const pending = await this.local.listOutbox();
     const pendingKeys = new Set(
       pending.map((mutation) => documentKey(mutation.collection, mutation.docId))
@@ -270,42 +355,119 @@ export class SyncEngine {
       await this.local.putMany(updates);
       useDataStore.getState().applyDocuments(updates);
     }
+    return updates.length;
   }
 
-  private async pushOutbox() {
+  private async pushOutbox(): Promise<{ count: number; batchCount: number }> {
+    let count = 0;
+    let batchCount = 0;
+
     while (this.started) {
       const outbox = await this.local.listOutbox();
       if (outbox.length === 0) break;
-      const mutation = outbox[0];
-      const result = await this.sendMutation(mutation);
 
-      if (result.status === 'error') {
-        if (mutation.op === 'timer_start' || mutation.op === 'timer_stop') {
-          await this.handleTimerError(mutation, result);
-          continue;
+      // 计时开始/结束优先处理，但若对应任务还在待上传队列里，先把该任务推上去。
+      const pendingTaskUpserts = outbox.filter(
+        (mutation) =>
+          mutation.op === 'upsert' &&
+          mutation.collection === COLLECTIONS.tasks &&
+          !this.inFlightMutationIds.has(mutation.mutationId)
+      );
+      const timerMutation = outbox.find(
+        (mutation) =>
+          (mutation.op === 'timer_start' || mutation.op === 'timer_stop') &&
+          !this.inFlightMutationIds.has(mutation.mutationId)
+      );
+      if (timerMutation) {
+        const timerTaskId = (timerMutation.data as { taskId?: string } | null)?.taskId;
+        const prerequisite = timerTaskId
+          ? pendingTaskUpserts.find((mutation) => mutation.docId === timerTaskId)
+          : undefined;
+        const prioritised = prerequisite ?? timerMutation;
+        this.inFlightMutationIds.add(prioritised.mutationId);
+        try {
+          const result =
+            prioritised === timerMutation
+              ? await this.sendMutation(timerMutation)
+              : await this.sendSingleMutation(prioritised);
+          count += 1;
+          if (result.status === 'error') {
+            if (prioritised === timerMutation) {
+              await this.handleTimerError(timerMutation, result);
+              continue;
+            }
+            throw new Error(`同步失败：${result.code ?? '服务端返回错误'}`);
+          }
+          if (result.status === 'conflict') {
+            await this.handleConflict(prioritised, result);
+          } else {
+            await this.applyApplied(prioritised, result);
+          }
+        } finally {
+          this.inFlightMutationIds.delete(prioritised.mutationId);
         }
-        throw new Error(`同步失败：${result.code ?? '服务端返回错误'}`);
+        continue;
       }
 
-      if (result.status === 'conflict') {
-        await this.handleConflict(mutation, result);
-      } else {
-        await this.applyApplied(mutation, result);
+      const normal = outbox.filter(
+        (mutation) =>
+          (mutation.op === 'upsert' || mutation.op === 'delete') &&
+          !this.inFlightMutationIds.has(mutation.mutationId)
+      );
+      if (normal.length === 0) break;
+
+      const batch: OutboxMutation[] = [];
+      const seenKeys = new Set<string>();
+      for (const mutation of normal) {
+        const key = documentKey(mutation.collection, mutation.docId);
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        batch.push(mutation);
+        if (batch.length >= NORMAL_BATCH_SIZE) break;
+      }
+
+      for (const mutation of batch) this.inFlightMutationIds.add(mutation.mutationId);
+      try {
+        const response = await this.backend.push(batch);
+        batchCount += 1;
+        const resultById = new Map(
+          response.results.map((result) => [result.mutationId, result])
+        );
+        for (const mutation of batch) {
+          const result = resultById.get(mutation.mutationId);
+          if (!result) throw new Error('同步服务没有返回结果');
+          if (result.status === 'error') {
+            throw new Error(`同步失败：${result.code ?? '服务端返回错误'}`);
+          }
+          count += 1;
+          if (result.status === 'conflict') {
+            await this.handleConflict(mutation, result);
+          } else {
+            await this.applyApplied(mutation, result);
+          }
+        }
+      } finally {
+        for (const mutation of batch) this.inFlightMutationIds.delete(mutation.mutationId);
       }
     }
+
     await this.refreshCounters();
+    return { count, batchCount };
   }
 
-  private async sendMutation(mutation: OutboxMutation): Promise<SyncPushResult> {
-    if (mutation.op === 'timer_start') return this.backend.timerStart(mutation);
-    if (mutation.op === 'timer_stop') return this.backend.timerStop(mutation);
-
+  private async sendSingleMutation(mutation: OutboxMutation): Promise<SyncPushResult> {
     const response = await this.backend.push([mutation]);
     const result =
       response.results.find((item) => item.mutationId === mutation.mutationId) ??
       response.results[0];
     if (!result) throw new Error('同步服务没有返回结果');
     return result;
+  }
+
+  private async sendMutation(mutation: OutboxMutation): Promise<SyncPushResult> {
+    if (mutation.op === 'timer_start') return this.backend.timerStart(mutation);
+    if (mutation.op === 'timer_stop') return this.backend.timerStop(mutation);
+    return this.sendSingleMutation(mutation);
   }
 
   private async remainingForDocument(collection: string, docId: string) {
@@ -514,15 +676,7 @@ export class SyncEngine {
     await this.local.put(document);
     useDataStore.getState().applyDocument(document);
 
-    await this.local.enqueue({
-      mutationId: newId(),
-      collection,
-      docId,
-      op: 'upsert',
-      baseRev: rev,
-      data,
-      createdAt: updatedAt,
-    });
+    await this.enqueueDocumentMutation(collection, docId, 'upsert', data, rev, updatedAt);
     await this.refreshCounters();
     this.requestSync();
   }
@@ -539,17 +693,55 @@ export class SyncEngine {
     await this.local.put(document);
     useDataStore.getState().applyDocument(document);
 
+    await this.enqueueDocumentMutation(
+      collection,
+      docId,
+      'delete',
+      existing.data,
+      existing.rev,
+      updatedAt
+    );
+    await this.refreshCounters();
+    this.requestSync();
+  }
+
+  /**
+   * 普通文档写入入队：同文档连续修改合并为一条待同步记录，
+   * 但已经进入当前上传请求的记录不能改动，只能追加新记录。
+   */
+  private async enqueueDocumentMutation(
+    collection: string,
+    docId: string,
+    op: 'upsert' | 'delete',
+    data: unknown,
+    baseRev: number,
+    createdAt: string
+  ) {
+    const pending = await this.remainingForDocument(collection, docId);
+    const last = pending[pending.length - 1];
+    if (
+      last &&
+      (last.op === 'upsert' || last.op === 'delete') &&
+      !this.inFlightMutationIds.has(last.mutationId)
+    ) {
+      await this.local.replaceOutbox({
+        ...last,
+        op,
+        data,
+        createdAt,
+      });
+      return;
+    }
+
     await this.local.enqueue({
       mutationId: newId(),
       collection,
       docId,
-      op: 'delete',
-      baseRev: existing.rev,
-      data: existing.data,
-      createdAt: updatedAt,
+      op,
+      baseRev,
+      data,
+      createdAt,
     });
-    await this.refreshCounters();
-    this.requestSync();
   }
 
   async startTimer(taskId: string) {
@@ -636,8 +828,27 @@ export class SyncEngine {
       data: { ...sessionData, sessionId: active.sessionId },
       createdAt: endedAt,
     });
+    // 结束计时后自动完成开始计时那天的任务；用户仍可手动取消完成。
+    await this.setTaskCompletion(
+      active.taskId,
+      dateKeyInTimeZone(active.startedAt),
+      true
+    );
     await this.refreshCounters();
     this.requestSync();
     return { sessionId: active.sessionId, ...sessionData };
+  }
+
+  async setTaskCompletion(taskId: string, dateKey: string, completed: boolean) {
+    const docId = taskCompletionDocId(taskId, dateKey);
+    if (completed) {
+      await this.upsert(COLLECTIONS.taskCompletions, docId, {
+        taskId,
+        dateKey,
+        completedAt: nowIso(),
+      });
+      return;
+    }
+    await this.removeDocument(COLLECTIONS.taskCompletions, docId);
   }
 }

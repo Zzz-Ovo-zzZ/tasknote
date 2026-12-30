@@ -36,6 +36,8 @@ export function SyncProvider({ children }: PropsWithChildren) {
         conflictsCount: 0,
         lastSyncedAt: null,
         error: null,
+        realtimeStatus: 'connecting',
+        diagnostics: null,
       });
       return;
     }
@@ -99,6 +101,8 @@ export function SyncProvider({ children }: PropsWithChildren) {
         pendingCount: 0,
         conflictsCount: 0,
         error: null,
+        realtimeStatus: 'connecting',
+        diagnostics: null,
       });
     };
   }, [user?.id]);

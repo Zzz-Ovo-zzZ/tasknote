@@ -38,6 +38,7 @@ export type LocalStore = {
   remove(collection: string, docId: string): Promise<void>;
   clearAll(): Promise<void>;
   enqueue(mutation: OutboxMutation): Promise<void>;
+  replaceOutbox(mutation: OutboxMutation): Promise<void>;
   listOutbox(): Promise<OutboxMutation[]>;
   updateOutboxBaseRev(mutationId: string, baseRev: number): Promise<void>;
   removeOutbox(mutationId: string): Promise<void>;

@@ -10,6 +10,7 @@ import type {
   SyncPushResult,
   SyncPullResult,
   SyncSnapshotResult,
+  SyncRealtimeStatus,
   TimerRpcResult,
 } from './backend';
 
@@ -153,7 +154,10 @@ export function createSupabaseBackend(
       return mapPushResult({ ...result, mutation_id: mutation.mutationId });
     },
 
-    subscribe(onChange: () => void) {
+    subscribe(
+      onChange: () => void,
+      onStatus?: (status: SyncRealtimeStatus) => void
+    ) {
       const channel = client
         .channel(`tasknote-change-log-${userId}`)
         .on(
@@ -170,6 +174,10 @@ export function createSupabaseBackend(
           if (__DEV__) {
             console.log(`[tasknote realtime] ${status}`);
           }
+          if (status === 'SUBSCRIBED') onStatus?.('connected');
+          else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') onStatus?.('error');
+          else if (status === 'CLOSED') onStatus?.('disconnected');
+          else onStatus?.('connecting');
           // 订阅刚建立时拉一次，避免登录后到通道就绪之间的时间窗漏掉变更。
           if (status === 'SUBSCRIBED') onChange();
         });

@@ -9,6 +9,7 @@ import type {
   SyncPushResult,
   SyncPullResult,
   SyncSnapshotResult,
+  SyncRealtimeStatus,
   TimerRpcResult,
 } from '@/core/sync/backend';
 
@@ -26,8 +27,11 @@ function clone<T>(value: T): T {
 export class MockBackend implements SyncBackend {
   readonly documents = new Map<string, RemoteDocument>();
   readonly changes: RemoteChange[] = [];
+  readonly pushBatches: string[][] = [];
+  readonly callLog: string[] = [];
   private readonly results = new Map<string, SyncPushResult>();
   private seq = 0;
+  private realtimeStatusListener?: (status: SyncRealtimeStatus) => void;
 
   private getDocument(collection: string, docId: string) {
     return this.documents.get(keyOf(collection, docId));
@@ -127,6 +131,14 @@ export class MockBackend implements SyncBackend {
   }
 
   async push(mutations: OutboxMutation[]): Promise<SyncPushResponse> {
+    this.pushBatches.push(
+      mutations.map((mutation) => `${mutation.op}:${mutation.collection}:${mutation.docId}`)
+    );
+    this.callLog.push(
+      `push:${mutations
+        .map((mutation) => `${mutation.op}:${mutation.collection}:${mutation.docId}`)
+        .join(',')}`
+    );
     const results: SyncPushResult[] = [];
     for (const mutation of mutations) {
       const stored = this.results.get(mutation.mutationId);
@@ -141,6 +153,7 @@ export class MockBackend implements SyncBackend {
   }
 
   async timerStart(mutation: OutboxMutation): Promise<TimerRpcResult> {
+    this.callLog.push(`timer_start:${(mutation.data as { taskId?: string } | null)?.taskId ?? ''}`);
     const stored = this.results.get(mutation.mutationId);
     if (stored) return clone(stored);
 
@@ -179,6 +192,7 @@ export class MockBackend implements SyncBackend {
   }
 
   async timerStop(mutation: OutboxMutation): Promise<TimerRpcResult> {
+    this.callLog.push(`timer_stop:${(mutation.data as { taskId?: string } | null)?.taskId ?? ''}`);
     const stored = this.results.get(mutation.mutationId);
     if (stored) return clone(stored);
 
@@ -237,8 +251,16 @@ export class MockBackend implements SyncBackend {
     });
   }
 
-  subscribe() {
-    return () => undefined;
+  subscribe(_onChange: () => void, onStatus?: (status: SyncRealtimeStatus) => void) {
+    this.realtimeStatusListener = onStatus;
+    onStatus?.('connected');
+    return () => {
+      if (this.realtimeStatusListener === onStatus) this.realtimeStatusListener = undefined;
+    };
+  }
+
+  setRealtimeStatus(status: SyncRealtimeStatus) {
+    this.realtimeStatusListener?.(status);
   }
 
   /** 测试辅助：模拟另一台设备直接写服务端。 */

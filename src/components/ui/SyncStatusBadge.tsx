@@ -8,13 +8,6 @@ import { radius, spacing } from '@/core/theme/tokens';
 
 import { AppText } from './AppText';
 
-const STATUS_LABEL = {
-  idle: '已同步',
-  syncing: '同步中',
-  offline: '离线',
-  error: '同步异常',
-} as const;
-
 export function SyncStatusBadge() {
   const { colors } = useAppTheme();
   const engine = useSyncEngine();
@@ -35,9 +28,19 @@ export function SyncStatusBadge() {
   const label =
     conflictsCount > 0
       ? `${conflictsCount} 个冲突`
-      : pendingCount > 0 && status !== 'syncing'
-        ? `${STATUS_LABEL[status]} · 待同步 ${pendingCount}`
-        : STATUS_LABEL[status];
+      : status === 'offline'
+        ? pendingCount > 0
+          ? `离线 · 待同步 ${pendingCount}`
+          : '离线'
+        : status === 'error'
+          ? '同步异常'
+          : status === 'syncing'
+            ? pendingCount > 0
+              ? `正在上传 · 待同步 ${pendingCount}`
+              : '正在上传'
+            : pendingCount > 0
+              ? `本地已保存 · 待同步 ${pendingCount}`
+              : '已同步';
 
   const icon =
     status === 'offline'

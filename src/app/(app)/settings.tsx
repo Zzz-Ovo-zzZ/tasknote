@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import { Button } from '@/components/ui/Button';
@@ -10,12 +10,14 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { Screen } from '@/components/ui/Screen';
 import { SyncStatusBadge } from '@/components/ui/SyncStatusBadge';
 import { useSession } from '@/core/auth/SessionProvider';
+import { ChangePasswordModal } from '@/core/auth/ChangePasswordModal';
 import { formatTimeOfDay } from '@/core/domain/time';
 import { ConflictsModal } from '@/core/sync/ConflictsModal';
 import { useSyncEngine } from '@/core/sync/SyncProvider';
 import { useSyncStore } from '@/core/sync/syncStore';
 import { useAppTheme, type ThemePreference } from '@/core/theme/ThemeProvider';
 import { spacing } from '@/core/theme/tokens';
+import { UpdateModal } from '@/core/updates/UpdateModal';
 
 const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
   { value: 'system', label: '跟随系统' },
@@ -34,7 +36,12 @@ export default function SettingsScreen() {
   const conflictsCount = useSyncStore((state) => state.conflictsCount);
   const lastSyncedAt = useSyncStore((state) => state.lastSyncedAt);
   const syncError = useSyncStore((state) => state.error);
+  const realtimeStatus = useSyncStore((state) => state.realtimeStatus);
+  const diagnostics = useSyncStore((state) => state.diagnostics);
   const [conflictsOpen, setConflictsOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [passwordNotice, setPasswordNotice] = useState<string | undefined>();
+  const [updateOpen, setUpdateOpen] = useState(false);
 
   return (
     <Screen scroll contentStyle={styles.content}>
@@ -52,6 +59,12 @@ export default function SettingsScreen() {
             </AppText>
           </View>
         </View>
+        {passwordNotice ? (
+          <AppText variant="small" tone="secondary">
+            {passwordNotice}
+          </AppText>
+        ) : null}
+        <Button title="修改密码" variant="secondary" onPress={() => setPasswordOpen(true)} />
         <Button title="退出登录" variant="danger" onPress={() => void signOut()} />
       </Card>
 
@@ -107,6 +120,16 @@ export default function SettingsScreen() {
             冲突 {conflictsCount}
           </AppText>
         </View>
+        <AppText variant="caption" tone="tertiary">
+          {realtimeStatus === 'connected'
+            ? '实时连接正常'
+            : realtimeStatus === 'connecting'
+              ? '实时连接中'
+              : '实时连接异常，已启用短间隔兜底轮询'}
+          {diagnostics
+            ? ` · 上次同步 ${diagnostics.durationMs}ms（拉取 ${diagnostics.pullMs}ms / 推送 ${diagnostics.pushMs}ms，推送 ${diagnostics.pushCount} 条 / ${diagnostics.batchCount} 批）`
+            : ''}
+        </AppText>
         {syncError ? (
           <AppText variant="small" tone="danger">
             {syncError}
@@ -138,6 +161,9 @@ export default function SettingsScreen() {
           </AppText>
           <AppText variant="smallStrong">{APP_VERSION}</AppText>
         </View>
+        {Platform.OS === 'android' ? (
+          <Button title="检查更新" variant="secondary" onPress={() => setUpdateOpen(true)} />
+        ) : null}
         <AppText variant="caption" tone="tertiary">
           账号和笔记内容只保存在 Supabase 与当前设备，不会提交到 Git 仓库。
         </AppText>
@@ -145,6 +171,16 @@ export default function SettingsScreen() {
 
       {conflictsOpen ? (
         <ConflictsModal visible onClose={() => setConflictsOpen(false)} />
+      ) : null}
+      {passwordOpen ? (
+        <ChangePasswordModal
+          visible
+          onClose={() => setPasswordOpen(false)}
+          onSuccess={() => setPasswordNotice('密码已修改，当前设备保持登录。')}
+        />
+      ) : null}
+      {updateOpen ? (
+        <UpdateModal visible currentVersion={APP_VERSION} onClose={() => setUpdateOpen(false)} />
       ) : null}
     </Screen>
   );

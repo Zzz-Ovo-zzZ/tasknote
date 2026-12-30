@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
@@ -11,17 +11,33 @@ import { useSyncEngine } from '@/core/sync/SyncProvider';
 import { useAppTheme } from '@/core/theme/ThemeProvider';
 import { spacing } from '@/core/theme/tokens';
 
+import { recurrenceLabel } from './taskRules';
+
 type TaskCardProps = {
   task: Task;
   sessions: TimerSession[];
   activeTimer: TimerActive | null;
+  dateKey: string;
+  completed: boolean;
+  isFuture: boolean;
+  dragHandle?: ReactNode;
   onEdit: () => void;
 };
 
-export function TaskCard({ task, sessions, activeTimer, onEdit }: TaskCardProps) {
+export function TaskCard({
+  task,
+  sessions,
+  activeTimer,
+  dateKey,
+  completed,
+  isFuture,
+  dragHandle,
+  onEdit,
+}: TaskCardProps) {
   const { colors } = useAppTheme();
   const engine = useSyncEngine();
   const [busy, setBusy] = useState(false);
+  const [completionBusy, setCompletionBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
 
   const isActive = activeTimer?.taskId === task.id;
@@ -49,9 +65,52 @@ export function TaskCard({ task, sessions, activeTimer, onEdit }: TaskCardProps)
     }
   };
 
+  const handleToggleCompletion = async () => {
+    if (completionBusy || !engine) return;
+    setCompletionBusy(true);
+    setError(undefined);
+    try {
+      await engine.setTaskCompletion(task.id, dateKey, !completed);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '更新完成状态失败。');
+    } finally {
+      setCompletionBusy(false);
+    }
+  };
+
   return (
     <Card style={styles.card}>
       <View style={styles.mainRow}>
+        <View style={styles.leading}>
+          {dragHandle}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              completed ? `取消完成任务 ${task.title}` : `标记完成任务 ${task.title}`
+            }
+            accessibilityState={{ selected: completed }}
+            disabled={completionBusy || !engine}
+            hitSlop={8}
+            onPress={() => void handleToggleCompletion()}
+            style={[
+              styles.completionDot,
+              {
+                borderColor: completed
+                  ? colors.success
+                  : isFuture
+                    ? colors.textTertiary
+                    : colors.danger,
+                backgroundColor: completed
+                  ? colors.success
+                  : isFuture
+                    ? 'transparent'
+                    : colors.danger,
+                opacity: completionBusy ? 0.6 : 1,
+              },
+            ]}>
+            {completed ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
+          </Pressable>
+        </View>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`编辑任务 ${task.title}`}
@@ -61,6 +120,13 @@ export function TaskCard({ task, sessions, activeTimer, onEdit }: TaskCardProps)
             <AppText variant="bodyStrong" numberOfLines={2} style={styles.title}>
               {task.title}
             </AppText>
+            {task.recurrence !== 'none' ? (
+              <View style={[styles.recurrenceBadge, { backgroundColor: colors.surfaceMuted }]}>
+                <AppText variant="caption" tone="secondary">
+                  {recurrenceLabel(task.recurrence)}
+                </AppText>
+              </View>
+            ) : null}
             {isActive ? (
               <View style={[styles.activeBadge, { backgroundColor: colors.accentSoft }]}>
                 <View style={[styles.activeDot, { backgroundColor: colors.accent }]} />
@@ -111,7 +177,21 @@ const styles = StyleSheet.create({
   mainRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: spacing.md,
+    gap: spacing.sm,
+  },
+  leading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingTop: 1,
+  },
+  completionDot: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   content: {
     flex: 1,
@@ -120,6 +200,7 @@ const styles = StyleSheet.create({
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   title: {
@@ -137,6 +218,11 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
+  },
+  recurrenceBadge: {
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
   },
   metaRow: {
     flexDirection: 'row',

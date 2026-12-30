@@ -6,12 +6,16 @@ import {
   COLLECTIONS,
   activeTimerFromDocument,
   sessionFromDocument,
+  taskCompletionFromDocument,
   taskFromDocument,
   type Task,
+  type TaskCompletion,
   type TimerActive,
   type TimerSession,
 } from '@/core/domain/models';
 import { dateKeyInTimeZone, todayKey } from '@/core/domain/time';
+
+import { taskOccursOnDate } from './taskRules';
 
 export function useTasksForDate(dateKey: string) {
   const documents = useCollectionDocuments(COLLECTIONS.tasks);
@@ -20,10 +24,25 @@ export function useTasksForDate(dateKey: string) {
       Object.values(documents)
         .filter((document) => !document.deletedAt)
         .map(taskFromDocument)
-        .filter((task): task is Task => task !== null && task.plannedDate === dateKey)
+        .filter((task): task is Task => task !== null && taskOccursOnDate(task, dateKey))
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     [documents, dateKey]
   );
+}
+
+export function useTaskCompletionsForDate(dateKey: string) {
+  const documents = useCollectionDocuments(COLLECTIONS.taskCompletions);
+  return useMemo(() => {
+    const map = new Map<string, TaskCompletion>();
+    for (const document of Object.values(documents)) {
+      if (document.deletedAt) continue;
+      const completion = taskCompletionFromDocument(document);
+      if (completion && completion.dateKey === dateKey) {
+        map.set(completion.taskId, completion);
+      }
+    }
+    return map;
+  }, [documents, dateKey]);
 }
 
 export function useTaskMap() {
