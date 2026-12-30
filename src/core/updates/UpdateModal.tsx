@@ -8,7 +8,12 @@ import { useAppTheme } from '@/core/theme/ThemeProvider';
 import { radius, spacing } from '@/core/theme/tokens';
 
 import { checkForUpdate, type ReleaseInfo } from './update';
-import { downloadAndInstallUpdate, UpdateCancelledError } from './updateInstaller';
+import {
+  downloadAndInstallUpdate,
+  openInstallPermissionSettings,
+  UpdateCancelledError,
+  UpdateInstallLaunchError,
+} from './updateInstaller';
 
 type UpdatePhase =
   | 'checking'
@@ -42,6 +47,7 @@ export function UpdateModal({ visible, currentVersion, onClose }: UpdateModalPro
   const [release, setRelease] = useState<ReleaseInfo | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [progress, setProgress] = useState({ bytesWritten: 0, totalBytes: -1 });
+  const [installBlocked, setInstallBlocked] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -80,6 +86,7 @@ export function UpdateModal({ visible, currentVersion, onClose }: UpdateModalPro
     const controller = new AbortController();
     abortRef.current = controller;
     setError(undefined);
+    setInstallBlocked(false);
     setProgress({ bytesWritten: 0, totalBytes: -1 });
     setPhase('downloading');
     try {
@@ -105,9 +112,20 @@ export function UpdateModal({ visible, currentVersion, onClose }: UpdateModalPro
       } else {
         setPhase('error');
         setError(errorMessage(caught));
+        setInstallBlocked(caught instanceof UpdateInstallLaunchError);
       }
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
+    }
+  };
+
+  const openInstallSettings = async () => {
+    try {
+      await openInstallPermissionSettings();
+    } catch (caught) {
+      setPhase('error');
+      setError(errorMessage(caught));
+      setInstallBlocked(true);
     }
   };
 
@@ -199,7 +217,7 @@ export function UpdateModal({ visible, currentVersion, onClose }: UpdateModalPro
 
           {phase === 'installPrompted' ? (
             <AppText variant="small" tone="secondary">
-              系统安装器已处理完毕。如提示需要允许安装未知应用，请在系统设置中允许“计划笔记”后重新下载安装；安装完成后重新打开应用即可。
+              已打开系统安装器，请按系统提示确认安装。若未出现安装界面，请先允许“计划笔记”安装未知应用，再点“重新打开安装器”。
             </AppText>
           ) : null}
 
@@ -210,9 +228,18 @@ export function UpdateModal({ visible, currentVersion, onClose }: UpdateModalPro
           ) : null}
 
           {phase === 'error' && error ? (
-            <AppText variant="small" tone="danger">
-              {error}
-            </AppText>
+            <View style={styles.section}>
+              <AppText variant="small" tone="danger">
+                {error}
+              </AppText>
+              {installBlocked ? (
+                <Button
+                  title="打开安装权限设置"
+                  variant="secondary"
+                  onPress={() => void openInstallSettings()}
+                />
+              ) : null}
+            </View>
           ) : null}
 
           <View style={styles.actions}>
@@ -263,7 +290,7 @@ export function UpdateModal({ visible, currentVersion, onClose }: UpdateModalPro
                   style={styles.action}
                 />
                 <Button
-                  title="重试"
+                  title={installBlocked ? '重新打开安装器' : '重试'}
                   onPress={() => void startUpdate()}
                   style={styles.action}
                 />

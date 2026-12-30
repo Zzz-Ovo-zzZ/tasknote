@@ -2,7 +2,7 @@
   "expo": {
     "name": "计划笔记",
     "slug": "tasknote",
-    "version": "1.2.1",
+    "version": "1.2.2",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "tasknote",
@@ -12,7 +12,10 @@
     },
     "android": {
       "package": "com.zzz.tasknote",
-      "versionCode": 10201,
+      "versionCode": 10202,
+      "permissions": [
+        "android.permission.REQUEST_INSTALL_PACKAGES"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#7CC8FA",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
